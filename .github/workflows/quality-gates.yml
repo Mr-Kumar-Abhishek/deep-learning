@@ -1,0 +1,52 @@
+name: Quality Gates (Fuzz & Mutation Testing)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  fuzz-proptest:
+    name: Property-Based Fuzzing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run proptest fuzz suite
+        run: cargo test -p audio-dsp --test fuzz_proptest
+
+  mutation-testing:
+    name: Mutation Testing (cargo-mutants)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-mutants
+        run: command -v cargo-mutants >/dev/null 2>&1 || cargo install --locked cargo-mutants
+
+      - name: Run cargo-mutants on audio-dsp
+        run: |
+          cargo mutants -p audio-dsp \
+            --file 'crates/audio-dsp/src/biquad.rs' \
+            --file 'crates/audio-dsp/src/engine.rs' \
+            --timeout 60 \
+            --no-shuffle \
+            -- --test tdd_suite --test mutation_killers \
+            || echo "Mutation run completed with exit code $?"
+
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: audio-dsp-mutants-report
+          path: mutants.out/

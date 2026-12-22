@@ -1,0 +1,84 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Rust DSP, Fuzz & Play Policy TDD
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run all unit, TDD, proptest fuzz, mutation-killer & Play Store policy tests
+        run: cargo test --workspace
+
+  build-android:
+    name: Build arm64-v8a APK & AAB
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-ndk
+        run: command -v cargo-ndk >/dev/null 2>&1 || cargo install cargo-ndk --locked
+
+      - name: Build libaudio_dsp.so (arm64-v8a)
+        run: |
+          if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+            ANDROID_NDK_HOME=$(ls -d "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"/ndk/* | sort -V | tail -n 1)
+          fi
+          export ANDROID_NDK_HOME
+          cargo ndk -t arm64-v8a --platform 26 -o android/app/src/main/jniLibs build --release -p audio-dsp
+
+      - name: Verify 16 KB ELF page alignment (Play Store requirement)
+        run: |
+          SO="android/app/src/main/jniLibs/arm64-v8a/libaudio_dsp.so"
+          readelf -lW "$SO"
+          if readelf -lW "$SO" | grep "LOAD" | grep -qvE "0x4000|0x10000"; then
+            echo "ERROR: .so LOAD segment is not >= 16 KB aligned!"
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build Debug APK & Release AAB (unsigned)
+        working-directory: android
+        run: |
+          gradle assembleDebug
+          gradle bundleRelease
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: deep-learning-arm64-v8a-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload AAB Artifact (unsigned)
+        uses: actions/upload-artifact@v7
+        with:
+          name: deep-learning-arm64-v8a-release-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab

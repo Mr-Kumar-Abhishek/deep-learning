@@ -1,0 +1,6 @@
+timeout_multiplier = 3.0
+minimum_test_timeout = 30
+exclude_globs = [
+    "fuzz/**",
+    "android/**",
+]
